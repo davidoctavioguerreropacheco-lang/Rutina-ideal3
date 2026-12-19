@@ -54,7 +54,10 @@
     estado.textContent = '✘ No cargó js/rutina.js';
     estado.className = 'error';
   } else {
-    const hoy = R.diaDeHoy();
+    // Días elegidos en Ajustes (copia del teléfono) o los iniciales
+    let dias = R.DIAS_INICIALES;
+    try { const d = JSON.parse(localStorage.getItem('tracker.dias.v1')); if (R.diasValidos(d)) dias = d; } catch (e) {}
+    const hoy = R.sesionQueToca(dias);
     estado.textContent = hoy
       ? 'Hoy toca: ' + R.DIAS[hoy].nombre + ' (marcado en azul)'
       : 'Hoy es día de descanso';
@@ -62,8 +65,8 @@
     for (const diaId of R.ORDEN_DIAS) {
       const dia = R.DIAS[diaId];
       const tarjeta = el('div', 'tarjeta' + (diaId === hoy ? ' hoy' : ''));
-      tarjeta.appendChild(el('h2', '', dia.nombre + ': ' + dia.titulo));
-      tarjeta.appendChild(el('p', '', R.seriesDelDia(diaId) + ' series por defecto'));
+      tarjeta.appendChild(el('h2', '', dia.titulo));
+      tarjeta.appendChild(el('p', '', R.NOMBRES_SEMANA[dias[diaId]] + ' · ' + R.seriesDelDia(diaId) + ' series por defecto · id: ' + diaId));
 
       for (const e of R.ejerciciosDeDia(diaId)) {
         const fila = el('div', 'fila');

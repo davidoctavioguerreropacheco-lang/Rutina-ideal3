@@ -15,7 +15,9 @@
 (function () {
   const CLAVE_COLA = 'tracker.cola.v1';
   const CLAVE_ULTIMA = 'tracker.ultima.v1.'; // + exercise_id
+  const CLAVE_DIAS = 'tracker.dias.v1';      // copia local de los días de cada sesión
   const CFG = window.APP_CONFIG || {};
+  const R = window.RUTINA;
 
   // ---------- Conexión ----------
   function problemaConfig() {
@@ -57,6 +59,11 @@
   // ---------- La cola ----------
   // { "set_logs|<sesion>|<ejercicio>|<serie>": { tabla, fila, v } }
   let cola = leerLocal(CLAVE_COLA, {});
+  // Una sesión que quedó en la cola con nombre viejo ('miercoles') se manda con el nuevo
+  for (const x of Object.values(cola)) {
+    if (x.tabla === 'sessions' && x.fila) x.fila.dia = R.normalizarDia(x.fila.dia);
+  }
+  escribirLocal(CLAVE_COLA, cola);
   let contador = Date.now();
   let enviando = false;
   let ultimoError = null;
@@ -64,10 +71,12 @@
   const oyentes = [];
 
   function claveDe(tabla, fila) {
-    return tabla === 'sessions'
-      ? 'sessions|' + fila.id
-      : 'set_logs|' + fila.session_id + '|' + fila.exercise_id + '|' + fila.set_number;
+    if (tabla === 'sessions') return 'sessions|' + fila.id;
+    if (tabla === 'ajustes') return 'ajustes|' + fila.clave;
+    return 'set_logs|' + fila.session_id + '|' + fila.exercise_id + '|' + fila.set_number;
   }
+  // Columnas que hacen única cada fila (para el upsert)
+  const CONFLICTO = { sessions: 'id', set_logs: 'session_id,exercise_id,set_number', ajustes: 'clave' };
 
   function avisar() {
     const e = estado();
@@ -115,13 +124,13 @@
     enviando = true;
     avisar();
     try {
-      // Primero sesiones y luego series: una serie necesita que su sesión exista
-      for (const tabla of ['sessions', 'set_logs']) {
+      // Primero sesiones y luego series: una serie necesita que su sesión exista.
+      // Ajustes al final: si fallara, tus series ya se guardaron.
+      for (const tabla of ['sessions', 'set_logs', 'ajustes']) {
         const items = Object.entries(cola).filter(([, x]) => x.tabla === tabla);
         if (!items.length) continue;
         const filas = items.map(([, x]) => x.fila);
-        const conflicto = tabla === 'set_logs' ? 'session_id,exercise_id,set_number' : 'id';
-        const { error } = await c.from(tabla).upsert(filas, { onConflict: conflicto });
+        const { error } = await c.from(tabla).upsert(filas, { onConflict: CONFLICTO[tabla] });
         if (error) throw error;
         // Quitar de la cola solo lo que NO cambió mientras se enviaba
         for (const [k, x] of items) if (cola[k] && cola[k].v === x.v) delete cola[k];
@@ -165,6 +174,12 @@
     return c;
   }
 
+  // Si la base todavía tiene el nombre viejo ('miercoles'), se usa el nuevo ('torso_a')
+  function arreglarDia(s) {
+    if (s && s.dia) s.dia = R.normalizarDia(s.dia);
+    return s;
+  }
+
   // Ordena sesiones: fecha más reciente primero; empate -> la creada después
   function masReciente(a, b) {
     if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
@@ -194,7 +209,7 @@
   function agruparPorSesion(filas) {
     const porSesion = {};
     for (const f of filas) {
-      const s = porSesion[f.session_id] ||= { ...f.sessions, session_id: f.session_id, series: [] };
+      const s = porSesion[f.session_id] ||= arreglarDia({ ...f.sessions, session_id: f.session_id, series: [] });
       s.series.push({ set_number: f.set_number, reps: f.reps, seconds: f.seconds, weight_kg: f.weight_kg, bands: f.bands });
     }
     const lista = Object.values(porSesion).sort(masReciente);
@@ -227,9 +242,10 @@
   // Etapa 5: lista de sesiones (la más reciente primero)
   async function sesiones() {
     await alDia();
-    return todas(() => exigir().from('sessions')
+    const lista = await todas(() => exigir().from('sessions')
       .select('id, fecha, dia, terminada, creada_en')
       .order('fecha', { ascending: false }).order('creada_en', { ascending: false }));
+    return lista.map(arreglarDia);
   }
 
   // Etapa 5: TODO lo que hay en la base, para el respaldo
@@ -240,7 +256,7 @@
       todas(() => c.from('sessions').select('*').order('creada_en')),
       todas(() => c.from('set_logs').select('*').order('id')),
     ]);
-    return { sessions: ses, set_logs: series };
+    return { sessions: ses.map(arreglarDia), set_logs: series };
   }
   function ultimaVezGuardada(exerciseId) { return leerLocal(CLAVE_ULTIMA + exerciseId, undefined); }
 
@@ -253,7 +269,7 @@
       .order('fecha', { ascending: false }).order('creada_en', { ascending: false })
       .limit(1);
     if (error) throw error;
-    return data[0] || null;
+    return arreglarDia(data[0]) || null;
   }
 
   // Última sesión terminada + cuántas series hizo
@@ -271,7 +287,7 @@
     const r = await c.from('set_logs').select('id', { count: 'exact', head: true })
       .eq('session_id', s.id).eq('done', true);
     if (r.error) throw r.error;
-    return { ...s, series: r.count || 0 };
+    return arreglarDia({ ...s, series: r.count || 0 });
   }
 
   // ¿Ya existe una sesión con esa fecha y ese día? (para no crear dos por error)
@@ -279,10 +295,10 @@
     await alDia();
     const { data, error } = await exigir().from('sessions')
       .select('id, fecha, dia, terminada, creada_en')
-      .eq('fecha', fecha).eq('dia', dia)
+      .eq('fecha', fecha).in('dia', R.nombresDeDia(dia)) // busca con el nombre nuevo y el viejo
       .order('creada_en', { ascending: false }).limit(1);
     if (error) throw error;
-    return data[0] || null;
+    return arreglarDia(data[0]) || null;
   }
 
   async function seriesDeSesion(sesionId) {
@@ -294,12 +310,43 @@
     return data;
   }
 
+  // ---------- Días de cada sesión (Ajustes) ----------
+  // Se guardan en la tabla "ajustes" (fila clave = 'dias') y en una copia
+  // en el teléfono, para que "Hoy" funcione aunque no haya internet.
+  //   { torso_a: 1, piernas_a: 2, torso_b: 4, piernas_b: 5 }   (0 = domingo)
+  function diasSemana() {
+    const local = leerLocal(CLAVE_DIAS, null);
+    return R.diasValidos(local) ? local : { ...R.DIAS_INICIALES };
+  }
+
+  function guardarDiasSemana(dias) {
+    if (!R.diasValidos(dias)) throw new Error('Días no válidos');
+    escribirLocal(CLAVE_DIAS, dias);
+    encolar('ajustes', { clave: 'dias', valor: dias });
+  }
+
+  // Trae los días de la base. Si son distintos a la copia local, la actualiza.
+  // Devuelve true si cambiaron.
+  async function cargarDiasSemana() {
+    await alDia();
+    if (cola['ajustes|dias']) return false; // tu cambio todavía no sube: manda el del teléfono
+    const { data, error } = await exigir().from('ajustes').select('valor').eq('clave', 'dias').limit(1);
+    if (error) throw error;
+    const dias = data[0] && data[0].valor;
+    if (!R.diasValidos(dias)) return false;
+    const antes = diasSemana();
+    const cambio = R.ORDEN_DIAS.some(d => dias[d] !== antes[d]);
+    if (cambio) escribirLocal(CLAVE_DIAS, dias);
+    return cambio;
+  }
+
   window.DB = {
     problemaConfig, encolar, enviar, estado,
     alCambiar: fn => { oyentes.push(fn); fn(estado()); },
     pendientesDeSesion, estaPendiente,
     ultimaVez, ultimaVezGuardada, sesionAbierta, ultimaTerminada, sesionPorFechaDia, seriesDeSesion,
     historialEjercicio, sesiones, respaldo,
+    diasSemana, guardarDiasSemana, cargarDiasSemana,
     leerLocal, escribirLocal, borrarLocal,
   };
 })();

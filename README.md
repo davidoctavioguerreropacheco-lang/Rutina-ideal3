@@ -4,8 +4,9 @@ Página web para celular que guarda cada serie de la rutina en Supabase.
 
 ## Estructura
 - `supabase/01_tablas.sql` — crea las tablas `sessions` y `set_logs`, permisos y políticas. Se pega en el SQL Editor de Supabase.
+- `supabase/02_dias.sql` — pasa las sesiones a torso_a, piernas_a, torso_b y piernas_b (acepta también los nombres viejos) y crea la tabla `ajustes` con los días de cada sesión. Se corre después de 01. Se puede correr varias veces.
 - `js/config.js` — URL del proyecto y clave **pública** (publishable/anon). Nunca la secret/service_role.
-- `js/rutina.js` — la rutina fija (4 días, ejercicios, series, rangos, tipo de carga) y la tabla de pesos y discos. Se cambia aquí, no en la base.
+- `js/rutina.js` — la rutina fija (4 sesiones, ejercicios, series, rangos, tipo de carga) y la tabla de pesos y discos. Se cambia aquí, no en la base. El día de la semana de cada sesión se elige en Ajustes.
 - `prueba-rutina.html` — muestra la rutina para compararla contra el documento.
 - `index.html` — la app. Pantallas Hoy y Sesión del día.
 - `css/estilos.css` — colores y tamaños (oscuro, una columna, botones de 48 px o más).
@@ -22,3 +23,8 @@ Página web para celular que guarda cada serie de la rutina en Supabase.
 - [x] Etapa 4: progresión (probada por David)
 - [x] Etapa 5: comparar, historial, resumen y ajustes (probada por David)
 - [x] Etapa 6: publicada en GitHub Pages y probada por David desde su celular
+
+## Mantenimiento
+- [ ] Etapa 1: sesiones por nombre (Torso A, Piernas A, Torso B, Piernas B) y días elegibles en Ajustes
+- [ ] Etapa 2: que no se pierda nada (ejercicios viejos y restaurar respaldo)
+- [ ] Etapa 3: validación de rutina.js y MANUAL.md

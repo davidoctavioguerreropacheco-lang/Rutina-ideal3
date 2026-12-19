@@ -21,10 +21,9 @@
     }
     return null;
   }
-  // En qué días aparece: "Mié y Sáb"
+  // En qué sesiones aparece: "Torso A y Torso B"
   function diasDe(id) {
-    const cortos = { miercoles: 'Mié', jueves: 'Jue', sabado: 'Sáb', domingo: 'Dom' };
-    const dias = R.ORDEN_DIAS.filter(d => R.ejerciciosDeDia(d).some(x => x.id === id)).map(d => cortos[d]);
+    const dias = R.ORDEN_DIAS.filter(d => R.ejerciciosDeDia(d).some(x => x.id === id)).map(d => R.DIAS[d].nombre);
     return dias.join(' y ');
   }
   // Ejercicios en el orden de la rutina, sin repetir
@@ -134,7 +133,7 @@
 
     main.replaceChildren(
       el('h1', {}, 'Resumen'),
-      el('p', { class: 'sub' }, dia.nombre + ' · ' + fechaBonita(sesion.fecha) + ' · ' + dia.titulo),
+      el('p', { class: 'sub' }, dia.nombre + ' · ' + fechaBonita(sesion.fecha) + (dia.titulo !== dia.nombre ? ' · ' + dia.titulo : '')),
       el('div', { class: 'sync' }, ''),
       el('div', { class: 'tarjeta mt resumen-total' },
         el('div', { class: 'grande' }, hechas + ' de ' + total + ' series'),
@@ -230,7 +229,7 @@
         lista.slice(0, cuantas).map(s => el('button', {
           type: 'button', class: 'fila-sesion', onclick: () => resumenDeSesion(s),
         },
-          el('span', {}, R.DIAS[s.dia].nombre + ' · ' + fechaBonita(s.fecha)),
+          el('span', {}, A().nombreSesion(s.dia) + ' · ' + fechaBonita(s.fecha)),
           el('span', { class: s.terminada ? 'gris' : 'abierta' }, s.terminada ? 'Ver resumen ›' : 'Abierta ›'))),
         lista.length > cuantas ? el('button', {
           type: 'button', class: 'btn sec mt', onclick: () => { cuantas += 10; pintarSesiones(); },
@@ -289,8 +288,71 @@
   }
 
   // ---------------------------------------------------------------
-  // AJUSTES: estado de conexión y respaldo
+  // AJUSTES: días de cada sesión, estado de conexión y respaldo
   // ---------------------------------------------------------------
+
+  // Tarjeta "Días de entrenamiento": un selector de día por sesión
+  function tarjetaDias() {
+    const { el, toast } = A();
+    let dias = DB.diasSemana();
+    let tocado = false; // ya moviste algo: no lo pisa lo que llegue de la base
+    const aviso = el('div', { class: 'error-ej', role: 'alert' }, '');
+    const boton = el('button', { type: 'button', class: 'btn mt' }, 'Guardar días');
+    const lista = el('div', {});
+
+    // Regresa el texto del error, o '' si todo bien
+    function revisar(elegidos) {
+      for (const n of new Set(Object.values(elegidos))) {
+        const conEseDia = R.ORDEN_DIAS.filter(d => elegidos[d] === n).map(d => R.DIAS[d].nombre);
+        if (conEseDia.length > 1) {
+          return 'El ' + R.NOMBRES_SEMANA[n].toLowerCase() + ' lo tienes en ' + conEseDia.join(' y ') +
+            '. Cada día solo puede tener una sesión.';
+        }
+      }
+      return '';
+    }
+
+    function leerSelectores() {
+      const elegidos = {};
+      lista.querySelectorAll('select').forEach(sel => { elegidos[sel.dataset.sesion] = Number(sel.value); });
+      return elegidos;
+    }
+
+    function pintar() {
+      // Lunes primero, domingo al final
+      const semana = [1, 2, 3, 4, 5, 6, 0];
+      lista.replaceChildren(...R.ORDEN_DIAS.map(d => el('label', { class: 'campo' },
+        el('span', {}, R.DIAS[d].nombre),
+        el('select', {
+          class: 'selector', 'data-sesion': d,
+          onchange: () => { tocado = true; const t = revisar(leerSelectores()); aviso.textContent = t; boton.disabled = !!t; },
+        }, semana.map(n => el('option', { value: String(n), selected: dias[d] === n }, R.NOMBRES_SEMANA[n]))))));
+      aviso.textContent = '';
+      boton.disabled = false;
+    }
+
+    boton.addEventListener('click', () => {
+      const elegidos = leerSelectores();
+      const t = revisar(elegidos);
+      if (t) { aviso.textContent = t; return; }
+      DB.guardarDiasSemana(elegidos);
+      dias = elegidos;
+      tocado = false;
+      toast('✓ Días guardados');
+    });
+
+    pintar();
+    // Por si los cambiaste en otro dispositivo
+    DB.cargarDiasSemana().then(cambio => {
+      if (cambio && !tocado && lista.isConnected) { dias = DB.diasSemana(); pintar(); }
+    }).catch(() => { /* sin internet: se queda la copia del teléfono */ });
+
+    return el('div', { class: 'tarjeta' },
+      el('div', { class: 'gris' }, '"Hoy" te sugiere la sesión según estos días. Igual puedes elegir cualquiera.'),
+      el('div', { class: 'mt' }, lista),
+      aviso,
+      boton);
+  }
   function pintarEstadoAjustes(est) {
     const con = document.getElementById('aj-conexion');
     if (!con) return;
@@ -367,10 +429,12 @@
     main.replaceChildren(
       el('h1', {}, 'Ajustes'),
       el('div', { class: 'sync' }, ''),
+      el('h2', {}, 'Días de entrenamiento'),
+      tarjetaDias(),
       el('h2', {}, 'Conexión'),
       el('div', { class: 'tarjeta' },
         el('div', { class: 'linea-lista' }, el('span', {}, 'Estado'), el('strong', { id: 'aj-conexion' }, '')),
-        el('div', { class: 'linea-lista' }, el('span', {}, 'Series pendientes de sincronizar'), el('strong', { id: 'aj-pendientes' }, '0')),
+        el('div', { class: 'linea-lista' }, el('span', {}, 'Pendientes de subir'), el('strong', { id: 'aj-pendientes' }, '0')),
         el('div', { id: 'aj-error', class: 'error-ej' }, ''),
         el('button', { type: 'button', class: 'btn sec mt', onclick: () => DB.enviar() }, 'Reintentar ahora')),
       el('h2', {}, 'Respaldo'),

@@ -1,7 +1,6 @@
 // =====================================================================
-// app.js: las pantallas. Etapa 3 = "Hoy" y "Sesión del día".
-// (Meta de hoy y aviso de subir de peso llegan en la Etapa 4.
-//  Comparar, Historial, Resumen y Ajustes en la Etapa 5.)
+// app.js: pantallas "Hoy" y "Sesión", y la navegación.
+// (Comparar, Historial, Resumen y Ajustes están en js/pantallas.js)
 // =====================================================================
 (function () {
   const R = window.RUTINA;
@@ -52,6 +51,11 @@
     return n >= 1 && n <= 6 ? n : null;
   }
   function plural(n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }
+  // 'torso_a' -> 'Torso A' (si llegara un nombre raro, lo muestra tal cual)
+  function nombreSesion(dia) {
+    const d = R.DIAS[R.normalizarDia(dia)];
+    return d ? d.nombre : String(dia);
+  }
 
   let temporizadorToast = null;
   function toast(texto) {
@@ -188,17 +192,27 @@
   // ---------------------------------------------------------------
   // Abrir, empezar y terminar sesión
   // ---------------------------------------------------------------
-  function sesionLocalAbierta() {
+  // Lee la sesión guardada en el teléfono. Si quedó con nombre viejo
+  // ('miercoles'), la pasa al nuevo ('torso_a') y la vuelve a guardar.
+  function leerSesionLocal() {
     const l = DB.leerLocal(CLAVE_SESION, null);
-    return l && l.sesion && !l.sesion.terminada ? l : null;
+    if (l && l.sesion && l.sesion.dia && R.NOMBRES_VIEJOS[l.sesion.dia]) {
+      l.sesion.dia = R.normalizarDia(l.sesion.dia);
+      DB.escribirLocal(CLAVE_SESION, l);
+    }
+    return l;
+  }
+  function sesionLocalAbierta() {
+    const l = leerSesionLocal();
+    return l && l.sesion && !l.sesion.terminada && R.DIAS[l.sesion.dia] ? l : null;
   }
 
   async function abrirSesion(sesion, { nueva }) {
-    S = { sesion: { id: sesion.id, fecha: sesion.fecha, dia: sesion.dia, terminada: false }, ej: {} };
+    S = { sesion: { id: sesion.id, fecha: sesion.fecha, dia: R.normalizarDia(sesion.dia), terminada: false }, ej: {} };
     for (const e of ejerciciosHoy()) S.ej[e.id] = estadoInicial(e);
 
     // 1) Lo que había en este teléfono (incluye números que aún no marcas)
-    const local = DB.leerLocal(CLAVE_SESION, null);
+    const local = leerSesionLocal();
     if (local && local.sesion && local.sesion.id === sesion.id) {
       for (const id of Object.keys(S.ej)) if (local.ej && local.ej[id]) S.ej[id] = local.ej[id];
     }
@@ -221,7 +235,7 @@
     if (local && local.sesion.dia === dia && local.sesion.fecha === fecha) {
       return abrirSesion(local.sesion, { nueva: false });
     }
-    if (local && !confirm('Tienes abierta la sesión del ' + R.DIAS[local.sesion.dia].nombre + ' ' +
+    if (local && !confirm('Tienes abierta la sesión ' + nombreSesion(local.sesion.dia) + ' del ' +
         fechaBonita(local.sesion.fecha) + '. ¿Empezar otra de todos modos?')) return;
 
     // ¿Ya existe una sesión con esa fecha y ese día? Se reusa para no duplicar.
@@ -229,7 +243,7 @@
     try { existente = await DB.sesionPorFechaDia(fecha, dia); } catch (err) { /* sin conexión: se crea nueva */ }
     if (existente) {
       if (existente.terminada) {
-        if (!confirm('Ya terminaste una sesión de ' + R.DIAS[dia].nombre + ' con fecha ' + fechaBonita(fecha) +
+        if (!confirm('Ya terminaste una sesión ' + nombreSesion(dia) + ' con fecha ' + fechaBonita(fecha) +
             '. ¿Abrirla otra vez para corregir?')) return;
         DB.encolar('sessions', { id: existente.id, fecha, dia, terminada: false });
       }
@@ -258,6 +272,7 @@
     }
     DB.borrarLocal(CLAVE_SESION);
     S = null;
+    elegidaAMano = false; // la próxima vez "Hoy" vuelve a sugerir la que toca
     irA('resumen', datos);
   }
 
@@ -621,7 +636,7 @@
         el('div', { class: 'ronda' }, ''),
         el('div', { class: 'barra-progreso' }, el('div', {})),
         el('div', { class: 'sync' }, '')),
-      el('p', { class: 'sub', style: 'margin-top:12px' }, dia.titulo),
+      dia.titulo !== dia.nombre ? el('p', { class: 'sub', style: 'margin-top:12px' }, dia.titulo) : null,
       ...dia.rondas.flatMap((ronda, i) => [
         el('h2', {}, 'Ronda ' + (i + 1)),
         tarjeta(info(ronda.A.id)),
@@ -636,13 +651,21 @@
   // ---------------------------------------------------------------
   // Pantalla: Hoy
   // ---------------------------------------------------------------
-  let diaElegido = null;
+  let diaElegido = null;      // sesión marcada en azul
+  let elegidaAMano = false;   // true = tú la tocaste; false = la que sugiere la app
   let fechaElegida = null;
 
   function pantallaHoy() {
     const hoy = hoyISO();
     if (!fechaElegida) fechaElegida = hoy;
-    if (diaElegido === null) diaElegido = R.diaDeHoy();
+    // La sesión que toca según los días que elegiste en Ajustes
+    const dias = DB.diasSemana();
+    const toca = R.sesionQueToca(dias, fechaElegida);
+    if (!elegidaAMano) diaElegido = toca;
+    const cuando = fechaElegida === hoy ? 'Hoy' : 'El ' + fechaBonita(fechaElegida);
+    const sugerencia = toca
+      ? cuando + ' te toca ' + R.DIAS[toca].nombre + '. Puedes elegir otra.'
+      : cuando + ' no tienes sesión asignada. Si quieres entrenar, elige cualquiera.';
 
     const local = sesionLocalAbierta();
     const cajaAbierta = el('div', {});
@@ -659,20 +682,21 @@
 
     main.replaceChildren(
       el('h1', {}, 'Hoy'),
-      el('p', { class: 'sub' }, fechaBonita(hoy) + (R.diaDeHoy() ? '' : ' · día de descanso')),
+      el('p', { class: 'sub' }, fechaBonita(hoy) + (R.sesionQueToca(dias, hoy) ? '' : ' · día de descanso')),
       el('div', { class: 'sync' }, ''),
       cajaAbierta,
-      el('h2', {}, '¿Qué día vas a entrenar?'),
+      el('h2', {}, '¿Qué sesión vas a entrenar?'),
+      el('p', { class: 'sub', id: 'sugerencia' }, sugerencia),
       el('div', { class: 'dias' }, R.ORDEN_DIAS.map(d => el('button', {
         type: 'button', class: 'dia' + (d === diaElegido ? ' activo' : ''),
         'aria-pressed': d === diaElegido ? 'true' : 'false',
-        onclick: () => { diaElegido = d; pantallaHoy(); },
-      }, R.DIAS[d].nombre, el('small', {}, R.DIAS[d].titulo)))),
+        onclick: () => { diaElegido = d; elegidaAMano = true; pantallaHoy(); },
+      }, R.DIAS[d].nombre, el('small', {}, R.NOMBRES_SEMANA[dias[d]] + (d === toca ? ' · toca' : ''))))),
       el('label', { class: 'campo' },
         el('span', {}, 'Fecha (cámbiala si entrenaste otro día)'),
         el('input', {
           type: 'date', value: fechaElegida, max: hoy,
-          onchange: ev => { fechaElegida = ev.target.value || hoy; },
+          onchange: ev => { fechaElegida = ev.target.value || hoy; pantallaHoy(); },
         })),
       botonEmpezar,
       el('h2', {}, 'Última sesión terminada'),
@@ -683,7 +707,7 @@
     function mostrarAbierta(s, origen) {
       cajaAbierta.replaceChildren(el('div', { class: 'tarjeta mt' },
         el('div', {}, 'Tienes una sesión abierta:'),
-        el('div', { class: 'ej-nombre' }, R.DIAS[s.dia].nombre + ' · ' + fechaBonita(s.fecha)),
+        el('div', { class: 'ej-nombre' }, nombreSesion(s.dia) + ' · ' + fechaBonita(s.fecha)),
         origen === 'otro' ? el('div', { class: 'gris' }, 'Empezada en otro dispositivo') : null,
         el('button', { type: 'button', class: 'btn mt', onclick: () => abrirSesion(s, { nueva: false }) }, 'Continuar sesión')));
     }
@@ -699,7 +723,7 @@
         const u = await DB.ultimaTerminada();
         cajaUltima.replaceChildren(u
           ? el('div', {},
-              el('div', { class: 'ej-nombre' }, R.DIAS[u.dia].nombre + ' · ' + fechaBonita(u.fecha)),
+              el('div', { class: 'ej-nombre' }, nombreSesion(u.dia) + ' · ' + fechaBonita(u.fecha)),
               el('div', { class: 'gris' }, plural(u.series, 'serie hecha', 'series hechas')))
           : el('span', { class: 'gris' }, 'Todavía no terminas ninguna sesión.'));
       } catch (err) {
@@ -708,9 +732,6 @@
     })();
   }
 
-  // ---------------------------------------------------------------
-  // Pantallas que llegan en la Etapa 5
-  // ---------------------------------------------------------------
   // ---------------------------------------------------------------
   // Navegación
   // ---------------------------------------------------------------
@@ -731,7 +752,7 @@
   }
 
   // Lo que js/pantallas.js usa de aquí
-  window.APP = { el, main, fechaBonita, hoyISO, plural, toast, pintarSync, irA };
+  window.APP = { el, main, fechaBonita, hoyISO, plural, nombreSesion, toast, pintarSync, irA };
 
   document.querySelectorAll('.nav button').forEach(b => b.addEventListener('click', () => {
     // "Hoy" con una sesión abierta te regresa a la sesión
@@ -745,6 +766,11 @@
   const abierta = sesionLocalAbierta();
   if (abierta) abrirSesion(abierta.sesion, { nueva: false });
   else irA('hoy');
+
+  // Trae de la base los días de cada sesión (por si los cambiaste en otro dispositivo)
+  DB.cargarDiasSemana()
+    .then(cambio => { if (cambio && pantallaActual === 'hoy') pantallaHoy(); })
+    .catch(() => { /* sin internet o falta la tabla: se usa la copia del teléfono */ });
 
   // Solo para pruebas automáticas
   window.__app = { estado: () => S };

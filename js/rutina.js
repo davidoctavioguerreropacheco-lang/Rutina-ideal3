@@ -49,8 +49,10 @@ const EJERCICIOS = {
 };
 
 // ---------------------------------------------------------------------
-// 2) Los 4 días
-//    Cada día tiene 4 rondas. Cada ronda tiene ejercicio A y B.
+// 2) Las 4 sesiones
+//    Cada sesión tiene 4 rondas. Cada ronda tiene ejercicio A y B.
+//    El día de la semana de cada sesión NO va aquí: lo eliges en
+//    Ajustes (se guarda en la tabla "ajustes" de Supabase).
 //
 //    series:    cuántas series salen por defecto
 //    seriesMax: solo en los "3-4": permite el botón "+ serie" hasta 4
@@ -58,14 +60,13 @@ const EJERCICIOS = {
 //               (en plancha son segundos)
 //
 //    El músculo va aquí y no en el catálogo porque el documento lo
-//    escribe distinto según el día (curl martillo: "Braquial" el jueves,
-//    "Bíceps y braquial" el sábado).
+//    escribe distinto según la sesión (curl martillo: "Braquial" en Piernas A,
+//    "Bíceps y braquial" en Torso B).
 // ---------------------------------------------------------------------
 const DIAS = {
-  miercoles: {
-    nombre: 'Miércoles',
+  torso_a: {
+    nombre: 'Torso A',
     titulo: 'Torso A',
-    diaSemana: 3, // 0 = domingo ... 6 = sábado (así cuenta JavaScript)
     rondas: [
       { A: { id: 'press_inclinado',   musculo: 'Pecho',            series: 4,               min: 8,  max: 12 },
         B: { id: 'jalon_pecho_banda', musculo: 'Espalda',          series: 3,               min: 10, max: 12 } },
@@ -78,10 +79,9 @@ const DIAS = {
     ],
   },
 
-  jueves: {
-    nombre: 'Jueves',
+  piernas_a: {
+    nombre: 'Piernas A',
     titulo: 'Piernas A, abdomen y antebrazos',
-    diaSemana: 4,
     rondas: [
       { A: { id: 'sentadilla_goblet',       musculo: 'Cuádriceps', series: 3, seriesMax: 4, min: 8,  max: 12 },
         B: { id: 'curl_inverso',            musculo: 'Antebrazo',  series: 3,               min: 12, max: 15 } },
@@ -94,10 +94,9 @@ const DIAS = {
     ],
   },
 
-  sabado: {
-    nombre: 'Sábado',
+  torso_b: {
+    nombre: 'Torso B',
     titulo: 'Torso B',
-    diaSemana: 6,
     rondas: [
       { A: { id: 'press_inclinado',          musculo: 'Pecho',             series: 3, min: 10, max: 12 },
         B: { id: 'jalon_pecho_banda',        musculo: 'Espalda',           series: 3, min: 12, max: 15 } },
@@ -110,10 +109,9 @@ const DIAS = {
     ],
   },
 
-  domingo: {
-    nombre: 'Domingo',
+  piernas_b: {
+    nombre: 'Piernas B',
     titulo: 'Piernas B, abdomen y antebrazos',
-    diaSemana: 0,
     rondas: [
       { A: { id: 'sentadilla_bulgara',         musculo: 'Cuádriceps y glúteo', series: 3, seriesMax: 4, min: 8,  max: 12 },
         B: { id: 'curl_muneca_invertido',      musculo: 'Antebrazo',           series: 3,               min: 15, max: 20 } },
@@ -128,7 +126,23 @@ const DIAS = {
 };
 
 // Orden en que salen los botones en la pantalla "Hoy"
-const ORDEN_DIAS = ['miercoles', 'jueves', 'sabado', 'domingo'];
+const ORDEN_DIAS = ['torso_a', 'piernas_a', 'torso_b', 'piernas_b'];
+
+// Antes las sesiones se llamaban por el día de la semana.
+// Este mapa convierte los nombres viejos (de la base, de la cola o de
+// una sesión abierta en el celular) a los nuevos. NO lo borres.
+const NOMBRES_VIEJOS = {
+  miercoles: 'torso_a',
+  jueves: 'piernas_a',
+  sabado: 'torso_b',
+  domingo: 'piernas_b',
+};
+
+// Días de la semana: 0 = domingo, 1 = lunes ... 6 = sábado (así cuenta JavaScript)
+const NOMBRES_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+// Día de cada sesión si todavía no eliges otro en Ajustes
+const DIAS_INICIALES = { torso_a: 1, piernas_a: 2, torso_b: 4, piernas_b: 5 };
 
 // ---------------------------------------------------------------------
 // Pesos posibles por mancuerna y discos por lado (tabla del documento)
@@ -183,13 +197,40 @@ function seriesDelDia(diaId) {
   return ejerciciosDeDia(diaId).reduce((total, e) => total + e.series, 0);
 }
 
-// Qué día de rutina es hoy en Acapulco (o null si hoy es descanso)
-function diaDeHoy(fecha = new Date()) {
+// Nombre viejo o nuevo -> nombre nuevo ('miercoles' -> 'torso_a')
+function normalizarDia(dia) {
+  return NOMBRES_VIEJOS[dia] || dia;
+}
+
+// Los nombres de la base que cuentan como esta sesión: ['torso_a', 'miercoles']
+function nombresDeDia(dia) {
+  return [dia, ...Object.keys(NOMBRES_VIEJOS).filter(v => NOMBRES_VIEJOS[v] === dia)];
+}
+
+// ¿Están bien los días elegidos? Cada sesión con un día de 0 a 6 y sin repetir.
+function diasValidos(dias) {
+  if (!dias || typeof dias !== 'object') return false;
+  const usados = ORDEN_DIAS.map(d => dias[d]);
+  return usados.every(n => Number.isInteger(n) && n >= 0 && n <= 6) &&
+    new Set(usados).size === usados.length;
+}
+
+// Día de la semana (0 a 6) en Acapulco. Sirve con una fecha '2026-12-21' o con la hora actual.
+function diaSemanaDe(fecha = new Date()) {
+  if (typeof fecha === 'string') {
+    const [y, m, d] = fecha.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  }
   const nombre = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Mexico_City', weekday: 'short',
   }).format(fecha);
-  const numero = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(nombre);
-  return ORDEN_DIAS.find(d => DIAS[d].diaSemana === numero) || null;
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(nombre);
+}
+
+// Qué sesión toca en una fecha según tus días (o null si ese día descansas)
+function sesionQueToca(dias, fecha = new Date()) {
+  const numero = diaSemanaDe(fecha);
+  return ORDEN_DIAS.find(d => dias[d] === numero) || null;
 }
 
 // Congelamos todo para que ningún otro código lo modifique por error
@@ -199,6 +240,6 @@ function congelar(obj) {
 }
 
 window.RUTINA = congelar({
-  EJERCICIOS, DIAS, ORDEN_DIAS, PESOS,
-  ejerciciosDeDia, seriesDelDia, diaDeHoy,
+  EJERCICIOS, DIAS, ORDEN_DIAS, PESOS, NOMBRES_VIEJOS, NOMBRES_SEMANA, DIAS_INICIALES,
+  ejerciciosDeDia, seriesDelDia, normalizarDia, nombresDeDia, diasValidos, diaSemanaDe, sesionQueToca,
 });
