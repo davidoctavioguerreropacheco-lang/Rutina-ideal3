@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
   <title>Prueba de rutina</title>
   <style>
     :root {
       --fondo: #0F1115; --tarjeta: #1A1D24; --texto: #F2F4F8; --texto2: #9AA3B2;
-      --azul: #3B82F6; --verde: #22C55E; --rojo: #EF4444;
+      --azul: #3B82F6; --verde: #22C55E; --rojo: #EF4444; --ambar: #F59E0B;
     }
     * { box-sizing: border-box; }
     body {
@@ -18,29 +19,48 @@
     h1 { font-size: 24px; margin: 8px 0 4px; }
     h2 { font-size: 20px; margin: 0 0 2px; }
     p { margin: 0 0 12px; color: var(--texto2); }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin-bottom: 6px; font-size: 16px; }
     .tarjeta { background: var(--tarjeta); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
     .hoy { outline: 2px solid var(--azul); }
     .fila { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid #2a2e38; font-size: 16px; }
     .fila:last-child { border-bottom: 0; }
+    .fila.mala { color: var(--rojo); }
     .rs { color: var(--texto2); min-width: 34px; }
     .info { flex: 1; }
     .info small { display: block; color: var(--texto2); }
     .sxr { white-space: nowrap; text-align: right; }
-    .ok { color: var(--verde); } .error { color: var(--rojo); }
+    .caja-ok { border: 2px solid var(--verde); color: var(--verde); }
+    .caja-error { border: 2px solid var(--rojo); color: var(--rojo); }
+    .caja-aviso { border: 2px solid var(--ambar); color: var(--ambar); }
+    .caja-error strong, .caja-ok strong, .caja-aviso strong { font-size: 20px; }
   </style>
 </head>
 <body>
 <main>
   <h1>Rutina fija</h1>
-  <p id="estado">Cargando…</p>
+  <div id="revision"></div>
+  <p id="estado"></p>
   <div id="dias"></div>
 </main>
 
-<script src="js/rutina.js"></script>
+<!-- Si rutina.js tiene un error de escritura, se guarda la línea para avisarte -->
 <script>
+  window.addEventListener('error', function (e) {
+    if (/\/rutina\.js/.test(e.filename || '')) window.__errorRutina = 'línea ' + e.lineno + ': ' + e.message;
+  });
+</script>
+<!-- ?hora= hace que siempre lea la versión más nueva de rutina.js (sin copia vieja) -->
+<script>
+  const v = Date.now();
+  document.write('<script src="js/rutina.js?hora=' + v + '"><\/script>');
+  document.write('<script src="js/revisar-rutina.js?hora=' + v + '"><\/script>');
+</script>
+<script>
+  // Esta página muestra la rutina tal como la ve la app y revisa que esté bien.
+  // Ábrela SIEMPRE después de cambiar js/rutina.js.
   const R = window.RUTINA;
-  const estado = document.getElementById('estado');
-  const contenedor = document.getElementById('dias');
+  const { errores, avisos } = window.REVISION_RUTINA;
   const CARGA = { mancuerna: 'Mancuerna', banda: 'Banda', corporal: 'Peso corporal', tiempo: 'Tiempo' };
 
   function el(tag, clase, texto) {
@@ -49,38 +69,80 @@
     if (texto !== undefined) n.textContent = texto;
     return n;
   }
+  function lista(textos) {
+    const ul = el('ul');
+    for (const t of textos) ul.appendChild(el('li', '', t));
+    return ul;
+  }
 
-  if (!R) {
-    estado.textContent = '✘ No cargó js/rutina.js';
-    estado.className = 'error';
+  // 1) Resultado de la revisión, arriba de todo
+  const revision = document.getElementById('revision');
+  if (errores.length) {
+    const caja = el('div', 'tarjeta caja-error');
+    caja.appendChild(el('strong', '', '✘ Hay ' + errores.length + (errores.length === 1 ? ' error' : ' errores') + ' en js/rutina.js'));
+    caja.appendChild(el('div', '', 'La app no va a abrir hasta que lo arregles o deshagas el cambio.'));
+    caja.appendChild(lista(errores));
+    revision.appendChild(caja);
   } else {
+    revision.appendChild(el('div', 'tarjeta caja-ok', '✓ js/rutina.js está bien'));
+  }
+  if (avisos.length) {
+    const caja = el('div', 'tarjeta caja-aviso');
+    caja.appendChild(el('strong', '', 'Para que sepas'));
+    caja.appendChild(lista(avisos));
+    revision.appendChild(caja);
+  }
+
+  // 2) La rutina por sesión (aunque haya errores, se muestra lo que se pueda)
+  if (R && R.DIAS) {
+    const estado = document.getElementById('estado');
+    const contenedor = document.getElementById('dias');
     // Días elegidos en Ajustes (copia del teléfono) o los iniciales
-    let dias = R.DIAS_INICIALES;
+    let dias = R.DIAS_INICIALES || {};
     try { const d = JSON.parse(localStorage.getItem('tracker.dias.v1')); if (R.diasValidos(d)) dias = d; } catch (e) {}
-    const hoy = R.sesionQueToca(dias);
-    estado.textContent = hoy
-      ? 'Hoy toca: ' + R.DIAS[hoy].nombre + ' (marcado en azul)'
-      : 'Hoy es día de descanso';
+    let hoy = null;
+    try { hoy = R.sesionQueToca(dias); } catch (e) {}
+    estado.textContent = hoy ? 'Hoy toca: ' + R.DIAS[hoy].nombre + ' (marcado en azul)' : 'Hoy es día de descanso';
 
-    for (const diaId of R.ORDEN_DIAS) {
-      const dia = R.DIAS[diaId];
+    for (const diaId of Object.keys(R.DIAS)) {
+      const dia = R.DIAS[diaId] || {};
       const tarjeta = el('div', 'tarjeta' + (diaId === hoy ? ' hoy' : ''));
-      tarjeta.appendChild(el('h2', '', dia.titulo));
-      tarjeta.appendChild(el('p', '', R.NOMBRES_SEMANA[dias[diaId]] + ' · ' + R.seriesDelDia(diaId) + ' series por defecto · id: ' + diaId));
-
-      for (const e of R.ejerciciosDeDia(diaId)) {
-        const fila = el('div', 'fila');
-        fila.appendChild(el('span', 'rs', e.ronda + e.slot));
-        const info = el('div', 'info', e.nombre);
-        info.appendChild(el('small', '', e.musculo + ' · ' + CARGA[e.carga] + ' · id: ' + e.id));
-        fila.appendChild(info);
-        const series = e.seriesMax > e.series ? e.series + '-' + e.seriesMax : e.series;
-        const rango = e.min === e.max ? e.min : e.min + '-' + e.max;
-        fila.appendChild(el('span', 'sxr', series + ' x ' + rango + (e.unidad === 's' ? ' s' : '')));
-        tarjeta.appendChild(fila);
-      }
+      tarjeta.appendChild(el('h2', '', dia.titulo || dia.nombre || diaId));
+      const filas = [];
+      let total = 0;
+      (dia.rondas || []).forEach((ronda, i) => {
+        for (const letra of ['A', 'B']) {
+          const s = (ronda && ronda[letra]) || {};
+          const base = (R.EJERCICIOS || {})[s.id];
+          const mala = !base || s.min > s.max || s.series > 4 || s.seriesMax > 4;
+          total += Number(s.series) || 0;
+          const fila = el('div', 'fila' + (mala ? ' mala' : ''));
+          fila.appendChild(el('span', 'rs', (i + 1) + letra));
+          const info = el('div', 'info', base ? base.nombre : '✘ ' + s.id + ' (no existe)');
+          info.appendChild(el('small', '', (s.musculo || '—') + ' · ' + (base ? CARGA[base.carga] : '—') + ' · id: ' + s.id));
+          fila.appendChild(info);
+          const series = s.seriesMax > s.series ? s.series + '-' + s.seriesMax : s.series;
+          const rango = s.min === s.max ? s.min : s.min + '-' + s.max;
+          fila.appendChild(el('span', 'sxr', series + ' x ' + rango + (base && base.carga === 'tiempo' ? ' s' : '')));
+          filas.push(fila);
+        }
+      });
+      const diaSemana = (R.NOMBRES_SEMANA || [])[dias[diaId]] || '';
+      tarjeta.appendChild(el('p', '', diaSemana + ' · ' + total + ' series por defecto · id: ' + diaId));
+      filas.forEach(f => tarjeta.appendChild(f));
       contenedor.appendChild(tarjeta);
     }
+
+    // 3) Tabla de pesos (la que sale en "Peso por mancuerna")
+    const tarjetaPesos = el('div', 'tarjeta');
+    tarjetaPesos.appendChild(el('h2', '', 'Pesos por mancuerna'));
+    for (const p of R.PESOS || []) {
+      const fila = el('div', 'fila');
+      fila.appendChild(el('div', 'info', (p && p.kg) + ' kg'));
+      fila.appendChild(el('span', 'sxr', 'por lado: ' + (p && p.lado)));
+      tarjetaPesos.appendChild(fila);
+    }
+    contenedor.appendChild(tarjetaPesos);
   }
 </script>
 </body>

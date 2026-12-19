@@ -3,6 +3,8 @@
 // (Comparar, Historial, Resumen y Ajustes están en js/pantallas.js)
 // =====================================================================
 (function () {
+  // Si rutina.js tiene errores, revisar-rutina.js ya puso el aviso: la app no arranca
+  if (!window.REVISION_RUTINA || window.REVISION_RUTINA.errores.length) return;
   const R = window.RUTINA;
   const DB = window.DB;
   const P = window.PROGRESION;
@@ -611,7 +613,7 @@
     const { total, hechas } = conteo();
     const ronda = rondaActual();
     cab.querySelector('.progreso').textContent = hechas + ' de ' + total + ' series';
-    cab.querySelector('.ronda').textContent = ronda ? 'Ronda ' + ronda + ' de 4' : '¡Todas las rondas hechas!';
+    cab.querySelector('.ronda').textContent = ronda ? 'Ronda ' + ronda + ' de ' + R.DIAS[S.sesion.dia].rondas.length : '¡Todas las rondas hechas!';
     cab.querySelector('.barra-progreso div').style.width = (total ? (hechas / total) * 100 : 0) + '%';
   }
 
