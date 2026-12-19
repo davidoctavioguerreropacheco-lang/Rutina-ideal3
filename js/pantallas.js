@@ -481,7 +481,8 @@
     const zonaBoton = el('div', {});
     const archivo = el('input', { type: 'file', accept: '.csv,text/csv', class: 'mt', 'aria-label': 'Archivo de respaldo' });
 
-    function mostrar(clase, ...contenido) { estado.className = clase + ' mt'; estado.replaceChildren(...contenido); }
+    // Pinta el mensaje (los null se saltan: replaceChildren escribiría "null")
+    function mostrar(clase, ...contenido) { estado.className = clase + ' mt'; estado.replaceChildren(...contenido.filter(Boolean)); }
 
     archivo.addEventListener('change', async () => {
       zonaBoton.replaceChildren();
@@ -508,7 +509,8 @@
 
       mostrar('', resumen,
         el('div', { class: 'ambar' }, 'Faltan en la base: ' + plural(plan.sessions.length, 'sesión', 'sesiones') + ' y ' +
-          plural(plan.set_logs.length, 'serie', 'series') + '. Lo demás ya está y no se toca.'),
+          plural(plan.set_logs.length, 'serie', 'series') + '.' +
+          (plan.totalSesiones + plan.totalSeries > faltan ? ' Lo demás ya está y no se toca.' : '')),
         malas);
       const boton = el('button', { type: 'button', class: 'btn mt' }, 'Restaurar lo que falta');
       boton.addEventListener('click', async () => {
