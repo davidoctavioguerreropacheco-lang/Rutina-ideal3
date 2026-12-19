@@ -15,8 +15,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Tracker">
-  <!-- ?v=4: cuando cambiemos el código se sube este número para que el celular no use una copia vieja -->
-  <link rel="stylesheet" href="css/estilos.css?v=4">
+  <!-- ?v=5: cuando cambiemos el código se sube este número para que el celular no use una copia vieja -->
+  <link rel="stylesheet" href="css/estilos.css?v=5">
 </head>
 <body>
   <main id="pantalla"></main>
@@ -31,19 +31,19 @@
   <!-- Librería oficial de Supabase (versión fija) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
   <!-- Nuestros archivos, en este orden -->
-  <script src="js/config.js?v=4"></script>
+  <script src="js/config.js?v=5"></script>
   <!-- Si rutina.js tiene un error de escritura, se guarda la línea para avisarte -->
   <script>
     window.addEventListener('error', function (e) {
       if (/\/rutina\.js/.test(e.filename || '')) window.__errorRutina = 'línea ' + e.lineno + ': ' + e.message;
     });
   </script>
-  <script src="js/rutina.js?v=4"></script>
-  <script src="js/revisar-rutina.js?v=4"></script>
-  <script src="js/progresion.js?v=4"></script>
-  <script src="js/db.js?v=4"></script>
-  <script src="js/restaurar.js?v=4"></script>
-  <script src="js/pantallas.js?v=4"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="js/rutina.js?v=5"></script>
+  <script src="js/revisar-rutina.js?v=5"></script>
+  <script src="js/progresion.js?v=5"></script>
+  <script src="js/db.js?v=5"></script>
+  <script src="js/restaurar.js?v=5"></script>
+  <script src="js/pantallas.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>
