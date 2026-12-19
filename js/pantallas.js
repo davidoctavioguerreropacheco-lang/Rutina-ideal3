@@ -1,5 +1,5 @@
 // =====================================================================
-// pantallas.js: Etapa 5. Resumen de sesión, Comparar, Historial y Ajustes.
+// pantallas.js: Resumen de sesión, Comparar, Historial y Ajustes.
 // Usa las herramientas de app.js (window.APP) cuando se abre cada pantalla.
 // =====================================================================
 (function () {
@@ -13,14 +13,36 @@
   // ---------------------------------------------------------------
   // Ayudantes de texto
   // ---------------------------------------------------------------
-  // Datos "de catálogo" de un ejercicio (sin el rango del día)
-  function infoGeneral(id) {
+  // Datos "de catálogo" de un ejercicio (sin el rango del día).
+  // Si el ejercicio YA NO está en la rutina, igual regresa algo para poder
+  // mostrar su historial: el nombre del catálogo (o el id) y el tipo de carga
+  // se adivina con lo que guardaste (segundos, kilos o bandas).
+  function infoGeneral(id, series) {
     for (const d of R.ORDEN_DIAS) {
       const e = R.ejerciciosDeDia(d).find(x => x.id === id);
       if (e) return e;
     }
-    return null;
+    const s = series || [];
+    const catalogo = R.EJERCICIOS[id];
+    let carga = catalogo ? catalogo.carga
+      : s.some(x => x.seconds != null) ? 'tiempo'
+      : s.some(x => x.weight_kg != null) ? 'mancuerna'
+      : s.some(x => x.bands != null) ? 'banda'
+      : 'corporal';
+    return {
+      id, carga,
+      nombre: catalogo ? catalogo.nombre : nombreDeId(id),
+      unidad: carga === 'tiempo' ? 's' : 'reps',
+      fueraDeRutina: true,
+    };
   }
+  // 'remo_con_barra' -> 'Remo con barra'
+  function nombreDeId(id) {
+    const t = String(id).replace(/_/g, ' ');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  function enRutina(id) { return ejerciciosUnicos().some(e => e.id === id); }
+  const notaFuera = () => A().el('p', { class: 'sub mt' }, 'Este ejercicio ya no está en tu rutina. Aquí sigue todo su historial.');
   // En qué sesiones aparece: "Torso A y Torso B"
   function diasDe(id) {
     const dias = R.ORDEN_DIAS.filter(d => R.ejerciciosDeDia(d).some(x => x.id === id)).map(d => R.DIAS[d].nombre);
@@ -64,7 +86,8 @@
   }
   function conSigno(n) { return n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0'; }
 
-  // Selector de ejercicio (se acuerda del último que elegiste)
+  // Selector de ejercicio (se acuerda del último que elegiste).
+  // Abajo agrega un grupo "Ya no están en la rutina" con los que hiciste antes.
   function selectorEjercicio(alElegir) {
     const { el } = A();
     const guardado = DB.leerLocal(CLAVE_EJERCICIO, '');
@@ -74,7 +97,18 @@
     },
       el('option', { value: '' }, 'Elige un ejercicio…'),
       ejerciciosUnicos().map(e => el('option', { value: e.id, selected: e.id === guardado }, e.nombre + ' · ' + diasDe(e.id))));
-    if (guardado && R.EJERCICIOS[guardado]) setTimeout(() => alElegir(guardado), 0);
+    if (guardado && enRutina(guardado)) setTimeout(() => alElegir(guardado), 0);
+
+    // Los que ya no están en la rutina se leen de la base (sin bloquear la pantalla)
+    DB.ejerciciosHechos().then(ids => {
+      const viejos = ids.filter(id => !enRutina(id))
+        .map(id => infoGeneral(id))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre));
+      if (!viejos.length || !sel.isConnected) return;
+      sel.append(el('optgroup', { label: 'Ya no están en la rutina' },
+        viejos.map(e => el('option', { value: e.id, selected: e.id === guardado }, e.nombre))));
+      if (guardado && !enRutina(guardado) && viejos.some(e => e.id === guardado)) alElegir(guardado);
+    }).catch(() => { /* sin conexión: solo salen los de la rutina */ });
     return sel;
   }
 
@@ -98,8 +132,8 @@
   function resumen(datos) {
     const { el, main, fechaBonita, plural, irA, pintarSync } = A();
     const { sesion, hoy, previa } = datos;
-    const dia = R.DIAS[sesion.dia];
-    const lista = R.ejerciciosDeDia(sesion.dia);
+    const dia = R.DIAS[sesion.dia] || { nombre: A().nombreSesion(sesion.dia), titulo: '' };
+    const lista = R.DIAS[sesion.dia] ? R.ejerciciosDeDia(sesion.dia) : [];
     let total = 0, hechas = 0, tocaSubir = 0;
 
     const filas = lista.map(e => {
@@ -131,9 +165,25 @@
       return el('div', { class: 'res-fila' }, partes);
     });
 
+    // Ejercicios que hiciste en esa sesión pero que ya no están en su rutina
+    const fuera = Object.keys(hoy).filter(id => hoy[id].length && !lista.some(e => e.id === id));
+    for (const id of fuera) {
+      const s = hoy[id];
+      const e = infoGeneral(id, s);
+      const ant = previa[id];
+      hechas += s.length;
+      total += s.length;
+      const c = carga(e, s);
+      filas.push(el('div', { class: 'res-fila' },
+        el('div', { class: 'res-nombre' }, e.nombre),
+        el('div', { class: 'gris' }, 'Ya no está en la rutina de esta sesión'),
+        el('div', { class: 'res-reps' }, valores(e, s) + (ant ? ' vs ' + valores(e, ant.series) + ': ' + conSigno(mejor(e, s) - mejor(e, ant.series)) : '')),
+        c ? el('div', { class: 'gris' }, 'Con ' + c.texto) : null));
+    }
+
     main.replaceChildren(
       el('h1', {}, 'Resumen'),
-      el('p', { class: 'sub' }, dia.nombre + ' · ' + fechaBonita(sesion.fecha) + (dia.titulo !== dia.nombre ? ' · ' + dia.titulo : '')),
+      el('p', { class: 'sub' }, dia.nombre + ' · ' + fechaBonita(sesion.fecha) + (dia.titulo && dia.titulo !== dia.nombre ? ' · ' + dia.titulo : '')),
       el('div', { class: 'sync' }, ''),
       el('div', { class: 'tarjeta mt resumen-total' },
         el('div', { class: 'grande' }, hechas + ' de ' + total + ' series'),
@@ -151,11 +201,14 @@
     main.replaceChildren(el('h1', {}, 'Resumen'), cargando());
     try {
       const datos = { sesion, hoy: {}, previa: {}, desde: 'historial' };
-      await Promise.all(R.ejerciciosDeDia(sesion.dia).map(async e => {
-        const hist = await DB.historialEjercicio(e.id);
+      // Los de la rutina + los que hiciste esa vez aunque ya no estén en la rutina
+      const ids = new Set(R.DIAS[sesion.dia] ? R.ejerciciosDeDia(sesion.dia).map(e => e.id) : []);
+      for (const f of await DB.seriesDeSesion(sesion.id)) if (f.done) ids.add(f.exercise_id);
+      await Promise.all([...ids].map(async id => {
+        const hist = await DB.historialEjercicio(id);
         const i = hist.findIndex(x => x.session_id === sesion.id);
-        datos.hoy[e.id] = i >= 0 ? hist[i].series : [];
-        datos.previa[e.id] = i >= 0 ? hist[i + 1] || null : null; // la anterior a ESA sesión
+        datos.hoy[id] = i >= 0 ? hist[i].series : [];
+        datos.previa[id] = i >= 0 ? hist[i + 1] || null : null; // la anterior a ESA sesión
       }));
       resumen(datos);
     } catch (err) {
@@ -173,10 +226,10 @@
     async function mostrar(id) {
       if (!id) { caja.replaceChildren(); return; }
       caja.replaceChildren(cargando());
-      const e = infoGeneral(id);
       let hist;
       try { hist = await DB.historialEjercicio(id); } catch (err) { return caja.replaceChildren(sinConexion(err)); }
       if (!hist.length) return caja.replaceChildren(cargando('Todavía no has hecho este ejercicio.'));
+      const e = infoGeneral(id, hist.flatMap(h => h.series));
 
       const encabezado = el('tr', {},
         el('th', {}, 'Fecha'), el('th', {}, e.carga === 'corporal' ? '' : 'Carga'),
@@ -198,6 +251,7 @@
           el('td', { class: 'der' }, cambio, notaCarga));
       });
       caja.replaceChildren(
+        e.fueraDeRutina ? notaFuera() : null,
         el('p', { class: 'sub mt' }, 'La más reciente arriba. "Cambio" compara tu mejor serie contra la sesión anterior de este ejercicio.'),
         el('div', { class: 'tarjeta tabla-caja' }, el('table', { class: 'tabla' }, el('thead', {}, encabezado), el('tbody', {}, filas))));
     }
@@ -242,10 +296,10 @@
     async function mostrarEjercicio(id) {
       if (!id) { cajaEjercicio.replaceChildren(); return; }
       cajaEjercicio.replaceChildren(cargando());
-      const e = infoGeneral(id);
       let hist;
       try { hist = await DB.historialEjercicio(id); } catch (err) { return cajaEjercicio.replaceChildren(sinConexion(err)); }
       if (!hist.length) return cajaEjercicio.replaceChildren(cargando('Todavía no has hecho este ejercicio.'));
+      const e = infoGeneral(id, hist.flatMap(h => h.series));
 
       // Cambios de peso (o de bandas), del más reciente al más viejo
       const cambios = [];
@@ -260,6 +314,7 @@
       cambios.reverse();
 
       cajaEjercicio.replaceChildren(
+        e.fueraDeRutina ? notaFuera() : null,
         el('h2', {}, e.carga === 'banda' ? 'Cambios de bandas' : 'Cambios de peso'),
         el('div', { class: 'tarjeta' },
           e.carga === 'corporal' ? el('span', { class: 'gris' }, 'Este ejercicio es con peso corporal: no lleva peso.')
@@ -389,7 +444,7 @@
       (a.f ? a.f.set_number : 0) - (b.f ? b.f.set_number : 0));
     for (const { s, f } of filas) {
       lineas.push(csv([s.fecha, s.dia, s.terminada ? 'si' : 'no',
-        f && f.exercise_id, f && R.EJERCICIOS[f.exercise_id] ? R.EJERCICIOS[f.exercise_id].nombre : '',
+        f && f.exercise_id, f ? infoGeneral(f.exercise_id).nombre : '',
         f && f.set_number, f && f.reps, f && f.seconds, f && f.weight_kg, f && f.bands,
         f ? (f.done ? 'si' : 'no') : '', f && f.updated_at, s.id, s.creada_en]));
     }
@@ -419,6 +474,66 @@
     boton.disabled = false;
   }
 
+  // Tarjeta "Restaurar respaldo": eliges el .csv, te dice qué falta y lo agrega
+  function tarjetaRestaurar() {
+    const { el, plural } = A();
+    const estado = el('div', { class: 'mt' }, '');
+    const zonaBoton = el('div', {});
+    const archivo = el('input', { type: 'file', accept: '.csv,text/csv', class: 'mt', 'aria-label': 'Archivo de respaldo' });
+
+    function mostrar(clase, ...contenido) { estado.className = clase + ' mt'; estado.replaceChildren(...contenido); }
+
+    archivo.addEventListener('change', async () => {
+      zonaBoton.replaceChildren();
+      const f = archivo.files[0];
+      if (!f) return;
+      mostrar('gris', 'Revisando el archivo…');
+      const leido = window.RESTAURAR.leerCSV(await f.text());
+      if (leido.error) return mostrar('error-ej', leido.error);
+
+      let existentes;
+      try { existentes = await DB.respaldo(); } // lo que ya está en la base
+      catch (err) { return mostrar('error-ej', 'No pude leer la base: ' + mensajeError(err) + '. Inténtalo con internet.'); }
+
+      const plan = window.RESTAURAR.armarPlan(leido.filas, existentes);
+      const faltan = plan.sessions.length + plan.set_logs.length;
+      const malas = plan.malas.length ? el('div', { class: 'error-ej' },
+        plural(plan.malas.length, 'línea no se pudo leer', 'líneas no se pudieron leer') + ' y se saltan: ' +
+        plan.malas.slice(0, 5).map(m => 'línea ' + m.linea + ' (' + m.motivo + ')').join('; ') +
+        (plan.malas.length > 5 ? '…' : '')) : null;
+      const resumen = el('div', {}, 'El archivo trae ' + plural(plan.totalSesiones, 'sesión', 'sesiones') + ' y ' +
+        plural(plan.totalSeries, 'serie', 'series') + '.');
+
+      if (!faltan) return mostrar('verde', resumen, el('div', {}, '✓ Ya está todo en la base. No hay nada que restaurar.'), malas);
+
+      mostrar('', resumen,
+        el('div', { class: 'ambar' }, 'Faltan en la base: ' + plural(plan.sessions.length, 'sesión', 'sesiones') + ' y ' +
+          plural(plan.set_logs.length, 'serie', 'series') + '. Lo demás ya está y no se toca.'),
+        malas);
+      const boton = el('button', { type: 'button', class: 'btn mt' }, 'Restaurar lo que falta');
+      boton.addEventListener('click', async () => {
+        boton.disabled = true;
+        boton.textContent = 'Restaurando…';
+        try {
+          await DB.restaurar(plan);
+          zonaBoton.replaceChildren();
+          mostrar('verde', '✓ Listo: se agregaron ' + plural(plan.sessions.length, 'sesión', 'sesiones') + ' y ' +
+            plural(plan.set_logs.length, 'serie', 'series') + '.');
+          archivo.value = '';
+        } catch (err) {
+          boton.disabled = false;
+          boton.textContent = 'Restaurar lo que falta';
+          mostrar('error-ej', 'No se pudo restaurar: ' + mensajeError(err) + '. No se borró nada; puedes intentarlo otra vez.');
+        }
+      });
+      zonaBoton.replaceChildren(boton);
+    });
+
+    return el('div', { class: 'tarjeta' },
+      el('div', {}, 'Elige un archivo .csv que hayas exportado. Solo agrega lo que falte: no borra ni cambia lo que ya está.'),
+      archivo, estado, zonaBoton);
+  }
+
   function ajustes() {
     const { el, main, fechaBonita, pintarSync } = A();
     const ultimo = DB.leerLocal(CLAVE_RESPALDO, null);
@@ -441,7 +556,9 @@
       el('div', { class: 'tarjeta' },
         el('div', {}, 'Descarga todas tus sesiones y series en un archivo .csv que abre Excel o Google Sheets.'),
         botonRespaldo,
-        estadoRespaldo));
+        estadoRespaldo),
+      el('h2', {}, 'Restaurar respaldo'),
+      tarjetaRestaurar());
     pintarSync();
     pintarEstadoAjustes(DB.estado());
   }

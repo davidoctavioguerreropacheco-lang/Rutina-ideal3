@@ -14,7 +14,8 @@ Página web para celular que guarda cada serie de la rutina en Supabase.
 - `js/db.js` — conexión a Supabase y guardado seguro con cola (Guardado / Pendiente).
 - `js/app.js` — pantallas Hoy y Sesión.
 - `manifest.webmanifest` e `img/` — nombre e ícono para "Agregar a pantalla de inicio".
-- `js/pantallas.js` — Resumen de sesión, Comparar, Historial y Ajustes (respaldo en .csv).
+- `js/pantallas.js` — Resumen de sesión, Comparar, Historial y Ajustes (días, respaldo y restaurar).
+- `js/restaurar.js` — lee el .csv del respaldo y calcula qué falta en la base (nunca borra ni cambia lo que ya está).
 
 ## Avance
 - [x] Etapa 1: base de datos (probada por David en Chrome y Edge, 13 nov 2026)
@@ -25,6 +26,6 @@ Página web para celular que guarda cada serie de la rutina en Supabase.
 - [x] Etapa 6: publicada en GitHub Pages y probada por David desde su celular
 
 ## Mantenimiento
-- [ ] Etapa 1: sesiones por nombre (Torso A, Piernas A, Torso B, Piernas B) y días elegibles en Ajustes
+- [x] Etapa 1: sesiones por nombre (Torso A, Piernas A, Torso B, Piernas B) y días elegibles en Ajustes (probada por David)
 - [ ] Etapa 2: que no se pierda nada (ejercicios viejos y restaurar respaldo)
 - [ ] Etapa 3: validación de rutina.js y MANUAL.md

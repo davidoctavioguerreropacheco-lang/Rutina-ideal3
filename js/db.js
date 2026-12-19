@@ -258,6 +258,30 @@
     ]);
     return { sessions: ses.map(arreglarDia), set_logs: series };
   }
+  // Todos los ejercicios que alguna vez marcaste (aunque ya no estén en la rutina)
+  async function ejerciciosHechos() {
+    await alDia();
+    const filas = await todas(() => exigir().from('set_logs')
+      .select('exercise_id').eq('done', true).order('id'));
+    return [...new Set(filas.map(f => f.exercise_id))];
+  }
+
+  // Restaurar respaldo: agrega SOLO lo que falta.
+  // ignoreDuplicates = si la fila ya existe, no la toca (no borra ni cambia nada).
+  async function restaurar({ sessions, set_logs }) {
+    await alDia();
+    const c = exigir();
+    const PASO = 500; // de 500 en 500 para no mandar todo de golpe
+    const envios = [['sessions', sessions], ['set_logs', set_logs]]; // primero sesiones
+    for (const [tabla, filas] of envios) {
+      for (let i = 0; i < filas.length; i += PASO) {
+        const { error } = await c.from(tabla)
+          .upsert(filas.slice(i, i + PASO), { onConflict: CONFLICTO[tabla], ignoreDuplicates: true });
+        if (error) throw error;
+      }
+    }
+  }
+
   function ultimaVezGuardada(exerciseId) { return leerLocal(CLAVE_ULTIMA + exerciseId, undefined); }
 
   // Sesión sin terminar más reciente (para "Continuar sesión", aun desde otro dispositivo)
@@ -347,6 +371,7 @@
     ultimaVez, ultimaVezGuardada, sesionAbierta, ultimaTerminada, sesionPorFechaDia, seriesDeSesion,
     historialEjercicio, sesiones, respaldo,
     diasSemana, guardarDiasSemana, cargarDiasSemana,
+    ejerciciosHechos, restaurar,
     leerLocal, escribirLocal, borrarLocal,
   };
 })();
